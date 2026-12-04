@@ -27,7 +27,7 @@ default, with a restricted TLS 1.2 option for compatibility testing. The TLS
 1.2 cipher policy permits ECDHE-based cipher suites and excludes static RSA key
 suites to provide forward secrecy. Both peers validate certificate chains; the
 client also verifies the server's DNS identity, while the server authorizes
-client certificates against an exact SAN allowlist. The TLS configuration
+client certificates against a type-specific SAN allowlist. The TLS configuration
 disables legacy protocol versions, session resumption, and early data. I also
 implemented nonblocking TLS handshakes and encrypted data transfer, handling
 OpenSSL `WANT_READ` and `WANT_WRITE` states within an epoll-driven architecture
@@ -217,10 +217,15 @@ applied.
 
 Both sides validate the peer certificate chain against the explicitly supplied
 CA bundle, including certificate validity dates and the certificate purpose.
+The application does not impose its own certificate-chain depth limit; OpenSSL's
+configured verification default applies.
 The client additionally verifies `--tls-server-name` against the server's DNS
 or IP subjectAltName; DNS partial wildcards are rejected. It never disables
 hostname checking. The server requires a client certificate and, after chain
-validation, requires an exact DNS or URI SAN match from the allowlist.
+validation, requires a matching DNS or URI SAN from the allowlist.
+DNS SAN values are matched case-insensitively as required for DNS names; URI SAN
+values remain byte-for-byte exact. Authorization does not fall back to the
+certificate subject CN, issuer, EKU, or policy OIDs.
 
 For a local lab, generate a private test CA and distinct server/client identities:
 
@@ -284,10 +289,12 @@ from an organizational CA, protect private keys with the platform secret manager
 or HSM, automate short-lived certificate renewal, and maintain revocation and
 authorization policy. Never commit generated private keys.
 
-TLS mode also requires an exact client SAN authorization allowlist. Each
-non-comment line is `URI:<value>` or `DNS:<value>` and must exactly match a SAN
-in the verified client certificate. Certificate-chain trust authenticates the
-client; this allowlist authorizes it. Optional `--tls-client-crl` and
+TLS mode also requires a client SAN authorization allowlist. Each non-comment
+line is `URI:<value>` or `DNS:<value>` and must match a SAN in the verified
+client certificate. DNS SAN values match case-insensitively; URI SAN values
+match byte-for-byte. The policy uses SANs only and does not fall back to the
+subject CN, issuer, EKU, or policy OIDs. Certificate-chain trust authenticates
+the client; this allowlist authorizes it. Optional `--tls-client-crl` and
 `--tls-server-crl` files enable full-chain CRL checking. Revocation is not
 checked when the corresponding option is omitted. The program does not fetch
 CRLs and does not implement OCSP, so operators must securely distribute and
@@ -870,8 +877,8 @@ heap capacity for reuse so later responses do not allocate in the data path.
 
 This remains a benchmarking and educational application protocol rather than a
 complete Internet-facing service. TLS mode supplies confidentiality, integrity,
-mutual certificate authentication, and exact client SAN authorization. It does
-not provide per-request permissions, tenant isolation, request-level error
+mutual certificate authentication, and type-specific client SAN authorization.
+It does not provide per-request permissions, tenant isolation, request-level error
 responses, application rate limiting, automated certificate enrollment,
 automated revocation retrieval, OCSP, audit-log integration, or protection from
 future OpenSSL implementation defects. Plaintext mode supplies none of the TLS

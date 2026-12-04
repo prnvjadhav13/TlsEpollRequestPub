@@ -132,7 +132,7 @@ void print_server_usage(std::ostream& output, std::string_view program) {
         << "  --tls-key-passphrase-file <path>   Owner-only runtime credential file\n"
         << "  --tls-client-ca <path>             CA bundle trusted for client mTLS certs\n"
         << "  --tls-client-crl <path>            Optional PEM CRL for client certificates\n"
-        << "  --tls-client-allowlist <path>      Required exact URI:/DNS: SAN allowlist\n"
+        << "  --tls-client-allowlist <path>      Required URI:/DNS: SAN allowlist\n"
         << "  --tls-version <policy>             tls13 (default), tls12, or tls12-or-tls13\n"
         << "  --tls-allow-tls12                  Alias for --tls-version tls12-or-tls13\n"
         << "  --mapping-file <path>              Mapping file (default: "

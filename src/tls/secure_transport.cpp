@@ -34,6 +34,21 @@ constexpr const char* kTls13CipherSuites =
     "TLS_CHACHA20_POLY1305_SHA256:"
     "TLS_AES_128_GCM_SHA256";
 
+[[nodiscard]] std::string normalize_dns_san_identity(std::string identity) {
+    constexpr std::string_view kDnsPrefix = "DNS:";
+    if (!identity.starts_with(kDnsPrefix)) {
+        return identity;
+    }
+    std::transform(identity.begin() + static_cast<std::ptrdiff_t>(kDnsPrefix.size()),
+                   identity.end(),
+                   identity.begin() + static_cast<std::ptrdiff_t>(kDnsPrefix.size()),
+                   [](unsigned char ch) {
+                       return static_cast<char>(
+                           ch >= 'A' && ch <= 'Z' ? ch + ('a' - 'A') : ch);
+                   });
+    return identity;
+}
+
 [[nodiscard]] std::string drain_error_queue(std::string_view operation) {
     std::string message(operation);
     bool found = false;
@@ -80,7 +95,6 @@ void configure_common(SSL_CTX* context, TlsVersionPolicy policy) {
             "configure TLS 1.3 cipher suites");
     require(SSL_CTX_set1_groups_list(context, "X25519:P-256:P-384") == 1,
             "configure TLS key-exchange groups");
-    SSL_CTX_set_verify_depth(context, 4);
     SSL_CTX_set_mode(context, SSL_MODE_RELEASE_BUFFERS);
 }
 
@@ -113,6 +127,9 @@ int private_key_password_callback(char* buffer,
         return prompt->passphrase->copy_to(buffer, buffer_size);
     }
     if (!prompt->allow_interactive) {
+        return -1;
+    }
+    if (::isatty(STDIN_FILENO) != 1) {
         return -1;
     }
     if (EVP_read_pw_string(buffer, buffer_size, prompt->text.c_str(), 0) != 0) {
@@ -149,7 +166,14 @@ void load_identity(SSL_CTX* context,
         throw std::runtime_error(
             drain_error_queue("load " + std::string(identity_role) +
                 " private key noninteractively; encrypted keys require "
-                "--tls-key-passphrase-file for reload"));
+                "--tls-key-passphrase-file"));
+    }
+    if (key_load_result != 1 && passphrase == nullptr &&
+        allow_interactive_prompt && ::isatty(STDIN_FILENO) != 1) {
+        throw std::runtime_error(
+            drain_error_queue("load " + std::string(identity_role) +
+                " private key; interactive passphrase prompting requires a terminal, "
+                "use --tls-key-passphrase-file for unattended startup"));
     }
     require(key_load_result == 1, "load " + std::string(identity_role) + " private key");
     require(SSL_CTX_check_private_key(context) == 1,
@@ -359,6 +383,8 @@ std::shared_ptr<TlsContext> TlsContext::make_server(const ServerTlsConfig& confi
     SSL_CTX_set_session_cache_mode(raw, SSL_SESS_CACHE_OFF);
     require(!config.allowed_client_sans.empty(), "client SAN allowlist is empty");
     auto allowed = config.allowed_client_sans;
+    std::transform(allowed.begin(), allowed.end(), allowed.begin(),
+                   normalize_dns_san_identity);
     std::sort(allowed.begin(), allowed.end());
     allowed.erase(std::unique(allowed.begin(), allowed.end()), allowed.end());
     return std::make_shared<SharedEnabler>(std::move(guard), std::move(allowed));
@@ -502,7 +528,8 @@ bool TlsSession::peer_authorized() const {
     }
     for (const std::string& identity : peer_san_identities()) {
         if (std::binary_search(context_->allowed_peer_sans_.begin(),
-                               context_->allowed_peer_sans_.end(), identity)) {
+                               context_->allowed_peer_sans_.end(),
+                               normalize_dns_san_identity(identity))) {
             return true;
         }
     }
